@@ -1,0 +1,45 @@
+trigger:
+- main
+
+pool:
+  vmImage: 'ubuntu-latest'
+
+steps:
+- task: UsePythonVersion@0
+  inputs:
+    versionSpec: '3.11'
+  displayName: 'Use Python 3.11'
+
+- script: |
+    python -m pip install --upgrade pip
+    pip install -r requirements.txt
+  displayName: 'Install dependencies'
+
+- script: |
+    python -m unittest discover
+  displayName: 'Run unit tests'
+
+- script: |
+    zip -r app.zip . -x "venv/*" -x ".git/*" -x "__pycache__/*"
+  displayName: 'Archive application'
+
+- script: |
+    echo "$(EC2_SSH_KEY)" > cicdkey.pem
+    chmod 600 cicdkey.pem
+  displayName: 'Create SSH key file'
+
+- script: |
+    scp -o StrictHostKeyChecking=no -i cicdkey.pem app.zip $(EC2_USER)@$(EC2_HOST):/home/$(EC2_USER)/app.zip
+  displayName: 'Copy archive to EC2 via SCP'
+
+- script: |
+    ssh -o StrictHostKeyChecking=no -i cicdkey.pem $(EC2_USER)@$(EC2_HOST) '
+      pkill -f "python3 app.py" || true
+      rm -rf /home/$(EC2_USER)/cicd-python-app
+      mkdir -p /home/$(EC2_USER)/cicd-python-app
+      unzip -o /home/$(EC2_USER)/app.zip -d /home/$(EC2_USER)/cicd-python-app
+      cd /home/$(EC2_USER)/cicd-python-app
+      python3 -m pip install -r requirements.txt
+      nohup python3 app.py > app.log 2>&1 &
+    '
+  displayName: 'Deploy and start app on EC2'
